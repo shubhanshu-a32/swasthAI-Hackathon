@@ -10,7 +10,7 @@ export default function App() {
       <div className="flex justify-end p-4">
         <button
           onClick={() => setLang(lang === "en" ? "hi" : "en")}
-          className="bg-white px-3 py-1 rounded shadow"
+          className="bg-white px-3 py-1 rounded shadow text-black font-bold"
         >
           {lang === "en" ? "हिंदी" : "English"}
         </button>

@@ -1,11 +1,14 @@
-import { useState, useRef, useEffect } from "react"
+import React, { useState, useRef, useEffect } from "react"
 import { sendMessage } from "../api/chat"
 
 export default function ChatBox({ language }) {
     const [msg, setMsg] = useState("")
     const [messages, setMessages] = useState([])
     const [loading, setLoading] = useState(false)
+    const [file, setFile] = useState(null)
+    const [isListening, setIsListening] = useState(false)
     const messagesEndRef = useRef(null)
+    const fileInputRef = useRef(null)
 
     const scrollToBottom = () => {
         messagesEndRef.current?.scrollIntoView({ behavior: "smooth" })
@@ -15,19 +18,71 @@ export default function ChatBox({ language }) {
         scrollToBottom()
     }, [messages, loading])
 
+    const speak = (text) => {
+        if (!window.speechSynthesis) return;
+        window.speechSynthesis.cancel();
+        const utterance = new SpeechSynthesisUtterance(text);
+        utterance.lang = language === 'hi' ? 'hi-IN' : 'en-US';
+        window.speechSynthesis.speak(utterance);
+    };
+
+    const startListening = () => {
+        if (!('webkitSpeechRecognition' in window) && !('SpeechRecognition' in window)) {
+            alert("Your browser does not support voice input.");
+            return;
+        }
+
+        const SpeechRecognition = window.SpeechRecognition || window.webkitSpeechRecognition;
+        const recognition = new SpeechRecognition();
+
+        recognition.lang = language === 'hi' ? 'hi-IN' : 'en-US';
+        recognition.interimResults = false;
+        recognition.maxAlternatives = 1;
+
+        setIsListening(true);
+
+        recognition.onresult = (event) => {
+            const transcript = event.results[0][0].transcript;
+            setMsg(transcript);
+            setIsListening(false);
+        };
+
+        recognition.onerror = (event) => {
+            console.error("Speech recognition error", event.error);
+            setIsListening(false);
+        };
+
+        recognition.onend = () => {
+            setIsListening(false);
+        };
+
+        recognition.start();
+    };
+
     const askAI = async () => {
-        if (!msg.trim()) return
+        if (!msg.trim() && !file) return
 
         const userMsg = msg
+        const attachedFile = file
+
         setMsg("")
-        setMessages(prev => [...prev, { type: 'user', text: userMsg }])
+        setFile(null)
+
+        const userMessageObj = { type: 'user', text: userMsg }
+        if (attachedFile) {
+            userMessageObj.fileName = attachedFile.name
+        }
+
+        setMessages(prev => [...prev, userMessageObj])
         setLoading(true)
 
         try {
-            const res = await sendMessage(userMsg, language)
+            const res = await sendMessage(userMsg, language, attachedFile)
             setMessages(prev => [...prev, { type: 'ai', text: res }])
+            speak(res);
         } catch (error) {
-            setMessages(prev => [...prev, { type: 'error', text: "Sorry, I encountered an error. Please try again." }])
+            const errorMessage = "Sorry, I encountered an error. Please try again.";
+            setMessages(prev => [...prev, { type: 'error', text: errorMessage }])
         } finally {
             setLoading(false)
         }
@@ -40,47 +95,84 @@ export default function ChatBox({ language }) {
         }
     }
 
+    const handleFileSelect = (e) => {
+        if (e.target.files?.[0]) {
+            setFile(e.target.files[0])
+        }
+    }
+
     return (
-        <div className="bg-white/90 backdrop-blur-sm rounded-2xl shadow-xl w-full max-w-2xl overflow-hidden flex flex-col h-[80vh] border border-white/20">
+        <div className="relative w-full max-w-4xl h-[85vh] mx-auto flex flex-col font-sans">
+            {/* Glass Container - Increased opacity/whiteness for better black text contrast */}
+            <div className="absolute inset-0 bg-white/90 backdrop-blur-xl rounded-3xl border border-white/40 shadow-2xl overflow-hidden z-0"></div>
+
             {/* Header */}
-            <div className="bg-emerald-600 p-4 shadow-sm z-10">
-                <h2 className="text-white text-xl font-bold flex items-center gap-2">
-                    <span className="text-2xl">🌿</span> SwasthAI Assistant
-                </h2>
-                <p className="text-emerald-100 text-sm mt-1">Your personal rural health companion</p>
+            <div className="relative z-10 p-6 border-b border-gray-100 bg-white/50 backdrop-blur-sm flex justify-between items-center">
+                <div className="flex items-center gap-4">
+                    <div className="bg-gradient-to-br from-emerald-400 to-teal-600 p-3 rounded-2xl shadow-lg shadow-emerald-500/20">
+                        <span className="text-3xl">🌿</span>
+                    </div>
+                    <div>
+                        {/* Black Text for Heading */}
+                        <h2 className="text-gray-900 text-2xl font-bold tracking-wide shadow-sm">SwasthAI</h2>
+                        {/* Darker Subtext */}
+                        <p className="text-emerald-700 text-sm font-medium">Rural Health Companion</p>
+                    </div>
+                </div>
+                <div className="px-4 py-1.5 bg-white rounded-full border border-gray-200 text-xs font-bold uppercase tracking-widest shadow-sm" style={{ color: '#000000' }}>
+                    {language === 'hi' ? 'Hindi Mode' : 'English Mode'}
+                </div>
             </div>
 
             {/* Messages Area */}
-            <div className="flex-1 overflow-y-auto p-4 space-y-4 bg-gray-50/50">
+            <div className="relative z-10 flex-1 overflow-y-auto p-6 space-y-6 scroll-smooth">
                 {messages.length === 0 && (
-                    <div className="text-center text-gray-400 mt-10">
-                        <p className="text-4xl mb-3">👋</p>
-                        <p>Namaste! details about your symptoms.</p>
+                    <div className="h-full flex flex-col items-center justify-center text-gray-800 space-y-4">
+                        <div className="text-6xl animate-pulse drop-shadow-md">👋</div>
+                        <p className="text-xl font-semibold text-center px-4 text-gray-900">
+                            Namaste! I am SwasthAI.<br />
+                            <span className="text-base font-normal text-gray-600 mt-2 block">Type a symptom, say something, or upload a report.</span>
+                        </p>
                     </div>
                 )}
 
                 {messages.map((m, index) => (
-                    <div key={index} className={`flex ${m.type === 'user' ? 'justify-end' : 'justify-start'}`}>
+                    <div key={index} className={`flex ${m.type === 'user' ? 'justify-end' : 'justify-start'} animate-in fade-in slide-in-from-bottom-4 duration-500`}>
                         <div className={`
-              max-w-[80%] p-4 rounded-2xl shadow-sm text-sm leading-relaxed
-              ${m.type === 'user'
-                                ? 'bg-emerald-600 text-white rounded-br-none'
+                            max-w-[85%] p-5 rounded-3xl relative backdrop-blur-md shadow-lg transition-all hover:scale-[1.01]
+                            ${m.type === 'user'
+                                ? 'bg-emerald-100 text-gray-900 border border-emerald-200 rounded-br-none shadow-sm'
                                 : m.type === 'error'
-                                    ? 'bg-red-50 text-red-600 border border-red-100'
-                                    : 'bg-white text-gray-800 rounded-bl-none border border-gray-100'
+                                    ? 'bg-red-50 text-red-700 border border-red-200 rounded-bl-none'
+                                    : 'bg-white text-gray-900 border border-gray-100 rounded-bl-none shadow-sm'
                             }
-            `}>
-                            {m.text}
+                        `}>
+                            {m.fileName && (
+                                <div className="mb-3 pb-2 border-b border-black/5 flex items-center gap-2 text-xs font-mono opacity-80 text-emerald-800">
+                                    <span className="text-lg">📎</span> {m.fileName}
+                                </div>
+                            )}
+                            <p className="leading-relaxed whitespace-pre-wrap font-medium">{m.text}</p>
+
+                            {m.type === 'ai' && (
+                                <button
+                                    onClick={() => speak(m.text)}
+                                    className="absolute -bottom-6 -left-2 p-2 text-gray-400 hover:text-gray-800 rounded-full transition-colors"
+                                    title="Read aloud"
+                                >
+                                    🔊
+                                </button>
+                            )}
                         </div>
                     </div>
                 ))}
 
                 {loading && (
-                    <div className="flex justify-start">
-                        <div className="bg-white p-4 rounded-2xl rounded-bl-none shadow-sm border border-gray-100 flex gap-2">
-                            <span className="w-2 h-2 bg-emerald-400 rounded-full animate-bounce"></span>
-                            <span className="w-2 h-2 bg-emerald-400 rounded-full animate-bounce [animation-delay:0.2s]"></span>
-                            <span className="w-2 h-2 bg-emerald-400 rounded-full animate-bounce [animation-delay:0.4s]"></span>
+                    <div className="flex justify-start animate-in fade-in duration-300">
+                        <div className="bg-white p-4 rounded-3xl rounded-bl-none flex gap-2 items-center shadow-md border border-gray-100">
+                            <div className="w-2 h-2 bg-emerald-500 rounded-full animate-bounce"></div>
+                            <div className="w-2 h-2 bg-emerald-500 rounded-full animate-bounce [animation-delay:0.2s]"></div>
+                            <div className="w-2 h-2 bg-emerald-500 rounded-full animate-bounce [animation-delay:0.4s]"></div>
                         </div>
                     </div>
                 )}
@@ -88,22 +180,66 @@ export default function ChatBox({ language }) {
             </div>
 
             {/* Input Area */}
-            <div className="p-4 bg-white border-t border-gray-100">
-                <div className="flex gap-2">
+            <div className="relative z-10 p-6">
+                <div className="bg-white border border-gray-200 p-2 rounded-[2rem] shadow-xl flex items-end gap-2 transition-all focus-within:ring-2 focus-within:ring-emerald-500/50 focus-within:border-emerald-500/50">
+
+                    {/* File Attachment */}
+                    <input
+                        type="file"
+                        ref={fileInputRef}
+                        className="hidden"
+                        accept="image/*,.pdf"
+                        onChange={handleFileSelect}
+                    />
+                    <button
+                        onClick={() => fileInputRef.current?.click()}
+                        className={`p-4 rounded-full transition-all duration-300 ${file ? 'bg-emerald-600 text-white shadow-lg rotate-0' : 'text-gray-500 hover:text-emerald-600 hover:bg-emerald-50 rotate-90 hover:rotate-0'}`}
+                        title={file ? file.name : "Attach medical report"}
+                    >
+                        {file ? '📄' : '📎'}
+                    </button>
+
+                    {/* Mic */}
+                    <button
+                        onClick={startListening}
+                        className={`p-4 rounded-full transition-all duration-300 ${isListening
+                            ? 'bg-red-500 text-white animate-pulse shadow-lg'
+                            : 'text-gray-500 hover:text-red-500 hover:bg-red-50'
+                            }`}
+                        title="Voice Input"
+                    >
+                        {isListening ? '🛑' : '🎤'}
+                    </button>
+
+                    {/* Text Input */}
                     <textarea
-                        className="flex-1 border border-gray-200 rounded-xl p-3 focus:outline-none focus:border-emerald-500 focus:ring-2 focus:ring-emerald-100 transition-all resize-none h-[50px] min-h-[50px] max-h-[120px]"
-                        placeholder="Type your symptoms here..."
+                        className="flex-1 bg-transparent border-none text-gray-900 placeholder-gray-400 p-4 focus:ring-0 resize-none min-h-[56px] max-h-[150px] scrollbar-hide text-lg font-medium"
+                        placeholder={isListening ? "Listening..." : (file ? `Attached: ${file.name}` : "Type specific symptoms...")}
                         value={msg}
                         onChange={(e) => setMsg(e.target.value)}
                         onKeyDown={handleKeyPress}
+                        rows={1}
                     />
+
+                    {/* Send Button */}
                     <button
                         onClick={askAI}
-                        disabled={loading || !msg.trim()}
-                        className="bg-emerald-600 hover:bg-emerald-700 disabled:opacity-50 disabled:cursor-not-allowed text-white px-6 rounded-xl transition-colors font-medium shadow-md shadow-emerald-200 hover:shadow-lg"
+                        disabled={loading || (!msg.trim() && !file)}
+                        className="p-4 rounded-full bg-emerald-600 text-white shadow-lg hover:bg-emerald-700 disabled:opacity-50 disabled:shadow-none transition-all hover:scale-105 active:scale-95 m-1"
                     >
-                        Send
+                        ➤
                     </button>
+
+                    {file && (
+                        <div className="absolute -top-12 left-6 bg-white text-emerald-800 text-xs py-1 px-3 rounded-full border border-emerald-200 shadow-lg flex items-center gap-2 animate-in fade-in slide-in-from-bottom-2">
+                            <span>📄 {file.name}</span>
+                            <button onClick={() => setFile(null)} className="hover:text-red-500 font-bold">✕</button>
+                        </div>
+                    )}
+                </div>
+
+                <div className="text-center mt-3 text-emerald-900/40 text-xs font-semibold tracking-wider">
+                    Powered by Gemini AI • Voice & Vision Enabled
                 </div>
             </div>
         </div>
